@@ -37,7 +37,6 @@ if [ "$action" != show-token ]; then
         fail 'Server Status requires systemd 247 or later for service credentials.'
 fi
 if [ "$action" = install ]; then
-    [ -x /usr/bin/journalctl ] || fail 'The SSH counter requires journalctl at /usr/bin/journalctl.'
     for file in stat meminfo loadavg uptime; do
         [ -r "/proc/$file" ] || fail "Could not read /proc/$file. Run the installer on the Linux host."
     done

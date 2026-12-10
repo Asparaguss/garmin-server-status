@@ -20,6 +20,7 @@ import urllib.error
 import urllib.request
 
 from caddy_config import address, plan
+from ssh_activity import SNAPSHOT as SSH_SNAPSHOT
 
 APP = Path("/opt/garmin-server-status")
 STATE = Path("/etc/garmin-server-status")
@@ -69,9 +70,7 @@ SSH_TIMER = """[Unit]
 Description=Refresh the Garmin Server Status SSH count
 
 [Timer]
-OnActiveSec=1s
-OnUnitInactiveSec=1min
-AccuracySec=5s
+OnCalendar=*-*-* 00:00:00 UTC
 
 [Install]
 WantedBy=timers.target
@@ -316,12 +315,9 @@ def install_service(listener):
     if not re.fullmatch(r"/[a-zA-Z0-9_./-]+", interpreter):
         raise ValueError("Use a system Python interpreter with an absolute path without spaces")
     APP.mkdir(mode=0o755, parents=True, exist_ok=True)
-    for filename in ("status_service.py", "ssh_activity.py"):
-        source = Path(__file__).with_name(filename)
-        write(APP / filename, source.read_text(encoding="utf-8"))
+    source = Path(__file__).with_name("status_service.py")
+    write(APP / source.name, source.read_text(encoding="utf-8"))
     write(SYSTEMD / f"{UNIT}.service", SERVICE.format(python=interpreter))
-    write(SYSTEMD / f"{SSH_UNIT}.service", SSH_SERVICE.format(python=interpreter))
-    write(SYSTEMD / f"{SSH_UNIT}.timer", SSH_TIMER)
     socket_unit = (
         "[Unit]\nDescription=Private Garmin Server Status listener\n\n"
         f"[Socket]\nListenStream={listener}\nSocketMode=0666\nRemoveOnStop=yes\n\n"
@@ -329,9 +325,27 @@ def install_service(listener):
     )
     write(SYSTEMD / f"{UNIT}.socket", socket_unit)
     run("systemctl", "daemon-reload")
-    run("systemctl", "start", f"{SSH_UNIT}.timer")
     run("systemctl", "start", f"{UNIT}.socket")
     run("systemctl", "try-restart", f"{UNIT}.service")
+
+
+def configure_ssh_counter(enabled):
+    timer = SYSTEMD / f"{SSH_UNIT}.timer"
+    service = SYSTEMD / f"{SSH_UNIT}.service"
+    if timer.is_file():
+        run("systemctl", "disable", "--now", timer.name)
+    if service.is_file():
+        run("systemctl", "stop", service.name)
+    if not enabled:
+        SSH_SNAPSHOT.unlink(missing_ok=True)
+        return
+
+    source = Path(__file__).with_name("ssh_activity.py")
+    write(APP / source.name, source.read_text(encoding="utf-8"))
+    write(service, SSH_SERVICE.format(python=sys.executable))
+    write(timer, SSH_TIMER)
+    run("systemctl", "daemon-reload")
+    run("systemctl", "enable", "--now", timer.name)
 
 
 def read_or_create(name, size):
@@ -351,6 +365,13 @@ def install():
     if prior and (mode, container, str(proxy.config), proxy.listener) != (
             prior["mode"], prior["container"], prior["config"], prior["listener"]):
         raise ValueError("This installation is attached to another proxy or socket. Restore that setup before updating it.")
+
+    ssh_counter = ask("Enable the daily count of failed SSH connections? (yes/no)", "no").lower()
+    if ssh_counter not in {"yes", "y", "no", "n"}:
+        raise ValueError("Answer yes or no for the daily SSH counter.")
+    ssh_counter_enabled = ssh_counter in {"yes", "y"}
+    if ssh_counter_enabled and not os.access("/usr/bin/journalctl", os.X_OK):
+        raise ValueError("The optional SSH counter requires journalctl at /usr/bin/journalctl.")
 
     try:
         socket.getaddrinfo(domain, 443, type=socket.SOCK_STREAM)
@@ -390,7 +411,6 @@ def install():
         print(f"Verifying HTTPS at {endpoint}…", flush=True)
         verify(endpoint, instance, token)
         run("systemctl", "enable", f"{UNIT}.socket")
-        run("systemctl", "enable", f"{SSH_UNIT}.timer")
         record = dict(domain=domain, path=path, mode=mode, container=container, source=proxy.source,
                       config=str(proxy.config), listener=proxy.listener)
         write(prior_path, json.dumps(record, indent=2) + "\n", 0o600)
@@ -407,11 +427,11 @@ def install():
             try:
                 run("systemctl", "disable", "--now", f"{UNIT}.socket")
                 run("systemctl", "stop", f"{UNIT}.service")
-                run("systemctl", "disable", "--now", f"{SSH_UNIT}.timer")
             except (RuntimeError, subprocess.SubprocessError):
                 print(f"Check {UNIT}.socket and {UNIT}.service with systemctl.", file=sys.stderr)
         raise
 
+    configure_ssh_counter(ssh_counter_enabled)
     print(f"Verified endpoint: {endpoint}")
     print("In Connect IQ settings, enter the HTTPS endpoint and the read-only status token.")
     command = "sudo sh " + shlex.quote(str(Path(__file__).resolve().parent.parent / "install.sh"))

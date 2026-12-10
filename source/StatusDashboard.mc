@@ -1,6 +1,7 @@
 import Toybox.Application;
 import Toybox.Graphics;
 import Toybox.Lang;
+import Toybox.System;
 import Toybox.Timer;
 import Toybox.WatchUi;
 
@@ -111,8 +112,15 @@ class StatusDashboard extends WatchUi.View {
         dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_BLACK);
         dc.clear();
         dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);
-        var hint = _message.length() > 0 ? _message : "GPS: Refresh";
-        if (dc.getWidth() < 200) {
+        var compact = dc.getWidth() < 200;
+        var hint = _message;
+        if (hint.length() == 0) {
+            hint = compact ? "GPS: Refresh" : "Select to refresh";
+            if (!compact && System.getDeviceSettings().isTouchScreen) {
+                hint = "Tap to refresh";
+            }
+        }
+        if (compact) {
             drawSolar(dc, hint);
         } else {
             drawAmoled(dc, hint);
@@ -123,7 +131,7 @@ class StatusDashboard extends WatchUi.View {
         var width = dc.getWidth();
         var height = dc.getHeight();
         var font = Graphics.FONT_XTINY;
-        var inset = WatchUi.getSubscreen();
+        var inset = WatchUi has :getSubscreen ? WatchUi.getSubscreen() : null;
         var cpuDial = inset != null && inset.width >= 50;
         var rightTop = cpuDial ? inset.x - 16 : width - 22;
         var left = 19;
@@ -145,8 +153,11 @@ class StatusDashboard extends WatchUi.View {
             }
             dc.drawLine(left, dividerY, right, dividerY);
             row(dc, left, right, dividerY + 9, font, "Uptime", StatusReading.duration(_reading["uptime_s"]));
-            row(dc, left, right, dividerY + 28, font, "SSH fail 24h", sshCount());
-            row(dc, left, right, dividerY + 47, font, "Age", StatusReading.age(_reading));
+            var count = sshCount();
+            if (count != null) {
+                row(dc, left, right, dividerY + 28, font, "SSH fail 24h", count);
+            }
+            row(dc, left, right, dividerY + (count == null ? 28 : 47), font, "Age", StatusReading.age(_reading));
         } else {
             dc.drawText(width / 2, height / 2 - 8, font, "No reading yet", Graphics.TEXT_JUSTIFY_CENTER);
         }
@@ -169,36 +180,48 @@ class StatusDashboard extends WatchUi.View {
     private function drawAmoled(dc, hint) {
         var w = dc.getWidth();
         var h = dc.getHeight();
+        var rectangular = System.getDeviceSettings().screenShape == System.SCREEN_SHAPE_RECTANGLE;
+        var left = w * (rectangular ? 10 : 21) / 100;
+        var right = w - left;
         var small = Graphics.FONT_XTINY;
-        var font = Graphics.FONT_TINY;
+        var font = rectangular ? small : Graphics.FONT_TINY;
         var muted = 0xAAAAAA;
         var accent = 0x78E5C6;
         var titleFont = Graphics.FONT_SMALL;
-        var title = ServerLabel.fit(dc, titleFont, ServerLabel.name("Server Status"), w * 62 / 100);
+        var title = ServerLabel.fit(dc, titleFont, ServerLabel.name("Server Status"), w * (rectangular ? 85 : 62) / 100);
         dc.drawText(w / 2, h * 12 / 100, titleFont, title, Graphics.TEXT_JUSTIFY_CENTER);
         if (_reading != null) {
-            meter(dc, w, h * 25 / 100, font, "CPU", "cpu", accent);
-            meter(dc, w, h * 36 / 100, font, "RAM", "ram", accent);
-            meter(dc, w, h * 47 / 100, font, "Disk /", "disk", accent);
+            var meterLeft = rectangular ? left : w * 16 / 100;
+            var meterRight = w - meterLeft;
+            var gap = w / 40;
+            var barStart = meterLeft + dc.getTextWidthInPixels("Disk /", font) + gap;
+            var barEnd = meterRight - dc.getTextWidthInPixels("100%", font) - gap;
+            var bar = [barStart, barEnd - barStart];
+            meter(dc, meterLeft, meterRight, bar, h * 25 / 100, font, "CPU", "cpu", accent);
+            meter(dc, meterLeft, meterRight, bar, h * 36 / 100, font, "RAM", "ram", accent);
+            meter(dc, meterLeft, meterRight, bar, h * 47 / 100, font, "Disk /", "disk", accent);
 
             dc.setColor(0x343C3C, Graphics.COLOR_TRANSPARENT);
-            dc.drawLine(w * 20 / 100, h * 58 / 100, w * 80 / 100, h * 58 / 100);
+            dc.drawLine(left, h * 58 / 100, right, h * 58 / 100);
             dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);
-            row(dc, w * 21 / 100, w * 79 / 100, h * 62 / 100, font, "Uptime",
+            row(dc, left, right, h * 61 / 100, small, "Uptime",
                 StatusReading.duration(_reading["uptime_s"]));
-            row(dc, w * 21 / 100, w * 79 / 100, h * 70 / 100, small, "SSH failures (24h)", sshCount());
+            var count = sshCount();
+            if (count != null) {
+                row(dc, left, right, h * 70 / 100, small, "SSH fail 24h", count);
+            }
             dc.setColor(muted, Graphics.COLOR_TRANSPARENT);
-            row(dc, w * 24 / 100, w * 76 / 100, h * 78 / 100, small, "Reading age", StatusReading.age(_reading));
+            row(dc, left, right, h * (count == null ? 70 : 78) / 100, small, "Age", StatusReading.age(_reading));
         } else {
             dc.drawText(w / 2, h / 2 - 12, font, "No reading yet", Graphics.TEXT_JUSTIFY_CENTER);
         }
         dc.setColor(accent, Graphics.COLOR_TRANSPARENT);
-        dc.drawText(w / 2, h * 88 / 100, small, hint, Graphics.TEXT_JUSTIFY_CENTER);
+        dc.drawText(w / 2, h * 87 / 100, small, hint, Graphics.TEXT_JUSTIFY_CENTER);
     }
 
-    private function meter(dc, w, y, font, label, key, accent) {
-        var start = w * 37 / 100;
-        var length = w * 30 / 100;
+    private function meter(dc, left, right, bar, y, font, label, key, accent) {
+        var start = bar[0];
+        var length = bar[1];
         var barY = y + dc.getFontHeight(font) / 2;
         var radius = 3;
         dc.setColor(0x343C3C, Graphics.COLOR_TRANSPARENT);
@@ -211,11 +234,12 @@ class StatusDashboard extends WatchUi.View {
             dc.fillRectangle(start, barY - radius, filled, 2 * radius);
         }
         dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);
-        row(dc, w * 16 / 100, w * 84 / 100, y, font, label, percent(key));
+        row(dc, left, right, y, font, label, percent(key));
     }
 
     private function row(dc, left, right, y, font, label, value) {
-        dc.drawText(left, y, font, label, Graphics.TEXT_JUSTIFY_LEFT);
+        var labelWidth = right - left - dc.getTextWidthInPixels(value, font) - 4;
+        dc.drawText(left, y, font, ServerLabel.fit(dc, font, label, labelWidth), Graphics.TEXT_JUSTIFY_LEFT);
         dc.drawText(right, y, font, value, Graphics.TEXT_JUSTIFY_RIGHT);
     }
 
@@ -225,7 +249,7 @@ class StatusDashboard extends WatchUi.View {
 
     private function sshCount() {
         var count = _reading["ssh_failed_24h"];
-        return count instanceof Number && count >= 0 ? count.format("%d") : "--";
+        return count instanceof Number && count >= 0 ? count.format("%d") : null;
     }
 }
 
@@ -240,5 +264,9 @@ class RefreshDelegate extends WatchUi.BehaviorDelegate {
     function onSelect() as Boolean {
         _view.refresh();
         return true;
+    }
+
+    function onTap(evt as ClickEvent) as Boolean {
+        return onSelect();
     }
 }

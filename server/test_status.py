@@ -10,7 +10,7 @@ import tempfile
 import threading
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 from caddy_config import ACME, address, plan
 from status_service import ActivatedServer, Sampler, cpu_counters, read_metrics
@@ -97,10 +97,18 @@ class TestBackend(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             snapshot = Path(temp) / "count.json"
             self.assertIsNone(read_ssh_count(snapshot))
-            snapshot.write_text(json.dumps({"count": 0, "sampled_at": int(time.time())}))
+            snapshot.write_text(json.dumps({"count": 0, "sampled_at": int(time.time()) - 24 * 3600}))
             self.assertEqual(0, read_ssh_count(snapshot))
-            snapshot.write_text(json.dumps({"count": 12, "sampled_at": int(time.time()) - 200}))
+            snapshot.write_text(json.dumps({"count": 12, "sampled_at": int(time.time()) - 27 * 3600}))
             self.assertIsNone(read_ssh_count(snapshot))
+
+    def test_status_omits_unavailable_ssh_count_and_preserves_a_measured_zero(self):
+        sampler = Sampler()
+        sampler.sample = (time.monotonic(), test_reading())
+        with patch("status_service.read_ssh_count", return_value=None):
+            self.assertNotIn("ssh_failed_24h", sampler.reading())
+        with patch("status_service.read_ssh_count", return_value=0):
+            self.assertEqual(0, sampler.reading()["ssh_failed_24h"])
 
     def test_linux_counters(self):
         if not hasattr(os, "statvfs"):
@@ -161,6 +169,48 @@ class TestBackend(unittest.TestCase):
 
 @unittest.skipUnless(os.name == "posix", "Requires Linux installer support")
 class InstallTests(unittest.TestCase):
+    def test_scanner_opt_in_replaces_legacy_minute_timer_and_opt_out_clears_count(self):
+        import install
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            timer = root / "garmin-server-status-ssh.timer"
+            service = root / "garmin-server-status-ssh.service"
+            snapshot = root / "count.json"
+            with (
+                patch.object(install, "APP", root),
+                patch.object(install, "SYSTEMD", root),
+                patch.object(install, "SSH_SNAPSHOT", snapshot),
+                patch.object(install, "run") as systemctl,
+            ):
+                install.configure_ssh_counter(False)
+                systemctl.assert_not_called()
+                self.assertFalse(timer.exists())
+                self.assertFalse(service.exists())
+                self.assertFalse((root / "ssh_activity.py").exists())
+
+                timer.write_text("[Timer]\nOnUnitInactiveSec=1min\n")
+                service.touch()
+                install.configure_ssh_counter(True)
+                self.assertEqual([
+                    call("systemctl", "disable", "--now", timer.name),
+                    call("systemctl", "stop", service.name),
+                    call("systemctl", "daemon-reload"),
+                    call("systemctl", "enable", "--now", timer.name),
+                ], systemctl.call_args_list)
+                self.assertIn("OnCalendar=*-*-* 00:00:00 UTC", timer.read_text())
+                self.assertNotIn("Persistent=true", timer.read_text())
+                self.assertNotIn("OnUnitInactiveSec", timer.read_text())
+
+                snapshot.write_text("{}")
+                systemctl.reset_mock()
+                install.configure_ssh_counter(False)
+                self.assertEqual([
+                    call("systemctl", "disable", "--now", timer.name),
+                    call("systemctl", "stop", service.name),
+                ], systemctl.call_args_list)
+                self.assertFalse(snapshot.exists())
+
     def test_show_token_displays_endpoint_and_passes_only_token_to_qr_encoder(self):
         import install
 

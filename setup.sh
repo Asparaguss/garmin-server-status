@@ -2,8 +2,8 @@
 set -eu
 
 # Update both values when publishing a new installer archive.
-release=v0.1.5
-archive_sha256=cfbd323030cdb13a2d43ffb08f6cafeb6f5401bd7713947594f56cda80397289
+release=v0.1.6
+archive_sha256=682207d93b5e45eb2c2cf5fa5e3979f5c4423b4014c7e0c01768ff5352f84b55
 asset=garmin-server-status-linux.tar.gz
 release_page="https://github.com/Asparaguss/garmin-server-status/releases/tag/$release"
 archive_url="https://github.com/Asparaguss/garmin-server-status/releases/download/$release/$asset"

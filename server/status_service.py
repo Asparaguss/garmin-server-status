@@ -13,6 +13,7 @@ from threading import Event, Thread
 PROC = Path("/proc")
 SAMPLE_INTERVAL = 2
 SSH_SNAPSHOT = Path("/run/garmin-server-status-ssh/count.json")
+SSH_MAX_AGE = 26 * 60 * 60  # Daily timer, with room for scheduling delays.
 
 
 def cpu_counters(proc):
@@ -49,7 +50,7 @@ def read_ssh_count(path=SSH_SNAPSHOT):
     try:
         snapshot = json.loads(path.read_text(encoding="ascii"))
         count, sampled_at = snapshot["count"], snapshot["sampled_at"]
-        if type(count) is int and count >= 0 and 0 <= time.time() - sampled_at <= 180:
+        if type(count) is int and count >= 0 and 0 <= time.time() - sampled_at <= SSH_MAX_AGE:
             return count
     except (OSError, ValueError, TypeError, KeyError):
         pass
@@ -81,7 +82,10 @@ class Sampler:
         sample = self.sample
         if not sample or time.monotonic() - sample[0] > 10:
             return None
-        return dict(sample[1], ssh_failed_24h=read_ssh_count())
+        count = read_ssh_count()
+        if count is None:
+            return sample[1]
+        return dict(sample[1], ssh_failed_24h=count)
 
 
 class StatusHandler(BaseHTTPRequestHandler):

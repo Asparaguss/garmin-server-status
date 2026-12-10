@@ -2,9 +2,9 @@
 
 Server Status is a standalone Connect IQ watch app and a small Linux metrics service. The watch requests a reading over HTTPS through Garmin Connect on the paired phone. The dashboard refreshes when opened, every minute while visible by default, and when you press GPS/START. The glance shows the cached CPU and RAM values with the reading age. Selecting it opens the dashboard and requests a fresh reading.
 
-The dashboard shows CPU utilization, RAM and root disk usage, uptime, reading age, and unsuccessful SSH connections logged in the last 24 hours. On Instinct 2, Instinct 3 Solar, and Instinct E, the round inset displays CPU. The service reads `/proc` and `statvfs` directly, with a two-second sampling interval.
+The dashboard shows CPU utilization, RAM and root disk usage, uptime, and reading age. On Instinct 2, Instinct 3 Solar, and Instinct E, the round inset displays CPU. The service reads `/proc` and `statvfs` directly, with a two-second sampling interval.
 
-The SSH count is refreshed about once a minute from the retained system journal for OpenSSH services. It includes rejected keys or certificates, failed SSH negotiation, and logged disconnects before authentication, with multiple messages grouped by connection. OpenSSH cannot tell why a client disconnected. The dashboard displays `--` until a fresh count is available. Rerun `sudo sh install.sh` from the updated installer to add the collector to an existing installation.
+The installer offers an optional count of unsuccessful SSH connections. The default is **No**. If enabled, the scanner counts the preceding 24 hours of OpenSSH journal entries at 00:00 UTC each day. A server that was offline at that time waits until the next scheduled scan. The count includes rejected keys or certificates, failed negotiation, and logged disconnects before authentication. Multiple messages for the same connection are grouped. The watch shows the count only when a recent result is available. Rerun `sudo sh install.sh` and accept the default to turn off an existing scanner. SSH access and system logging continue as usual.
 
 ## Linux setup
 
@@ -46,6 +46,8 @@ Set **Server name** to label the dashboard and glance. The field accepts up to 2
 For a USB sideload, copy the model-specific `.prg` from `build/` to `GARMIN/APPS`. Garmin's mobile settings UI relies on Store metadata. To configure a sideload, use the Garmin SDK app settings editor with the matching build, enter the URL and token, and copy its generated `.SET` file to `GARMIN/APPS/SETTINGS` with the same basename and case as the `.prg`. Treat the `.SET` file as a credential. [Garmin developer discussion on sideload settings](https://forums.garmin.com/developer/connect-iq/f/discussion/429848/solved-settings-connect-iq-app-for-sideloaded-app---is-this-possible/2005107)
 
 SDK build targets include Instinct 2, 2S, 2X, Crossover, Crossover AMOLED, Instinct 3 Solar 45/50 mm, Instinct 3 AMOLED 45 mm and 50 mm, and Instinct E 40 mm and 45 mm. Garmin uses `instinct3solar45mm` for both Solar sizes. Device-app glances require Connect IQ 4.0 or later. The Instinct 2 family and original Crossover run the dashboard from the app launcher. [Garmin device reference](https://developer.garmin.com/connect-iq/device-reference/) · [Garmin entry points](https://developer.garmin.com/connect-iq/articles/user-experience-guidelines/Entry_Points.html)
+
+The build also targets fēnix 7, 7 Pro, E, 8, 8 Pro and 9 series models, Forerunner 70, 165, 170, 255, 265, 570, 955, 965 and 970 models, and Venu 2, 2 Plus, 2S, Sq 2, 3, 3S, 4 and X1 models. The manifests list the individual variants included in the build.
 
 Garmin can close the dashboard after inactivity when it was opened from the glance. Open Server Status from the app launcher to keep the dashboard open until you exit. [Garmin entry points](https://developer.garmin.com/connect-iq/articles/user-experience-guidelines/Entry_Points.html)
 
